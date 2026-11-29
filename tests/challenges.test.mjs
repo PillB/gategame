@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { parseChallengeScore, parseChallengeRound, createChallengeUrl, compareChallengeScore, challengePrompt, nextRoundExperiment, createNativeShareData, describeRoundDelta } from "../lib/challenges.js";
+import { parseChallengeScore, parseChallengeRound, createChallengeUrl, compareChallengeScore, challengePrompt, nextRoundExperiment, createNativeShareData, describeRoundDelta, withoutChallengeParameters, layoutWriteDecision, savedRecord } from "../lib/challenges.js";
 
 test("challenge score parser is strict, bounded and never interprets HTML or decimals", () => {
   assert.equal(parseChallengeScore("0"), 0);
@@ -109,4 +109,21 @@ test("perfect-score challenges never promise an impossible >1000 victory", () =>
   assert.doesNotMatch(challengePrompt(1000,false),/superar los 1000/i);
   assert.match(nextRoundExperiment({score:1000}),/conservar.*1000/i);
   assert.equal(compareChallengeScore(1000,1000).outcome,"tied","A tie is honest, not a claimed win");
+});
+
+test("saved record is a strict integer, never a coerced or clamped corrupted value",()=>{
+  for(const raw of ["1001","1.5","3e2"," 900","-1","NaN","Infinity",null])assert.equal(savedRecord(raw),0);
+  assert.equal(savedRecord("947"),947);assert.equal(savedRecord("1000"),1000);
+});
+test("exiting or saving a challenge removes only its provenance",()=>{
+  const url=new URL(withoutChallengeParameters("https://example.test/gategame/?layout=G1&beat=947&round=r04&rules=waves-1&utm_source=friend#board"));
+  assert.equal(url.search,"?utm_source=friend");assert.equal(url.hash,"#board");assert.equal(url.pathname,"/gategame/");
+  assert.equal(withoutChallengeParameters(url.href),url.href);
+});
+test("observed foreign layout blocks automatic overwrite, while equal writes are idempotent",()=>{
+  assert.equal(layoutWriteDecision("A","A","B"),"write");
+  assert.equal(layoutWriteDecision("A","B","C"),"conflict");
+  assert.equal(layoutWriteDecision("A","B","B"),"synced");
+  assert.equal(layoutWriteDecision("A",null,"B"),"conflict");
+  assert.equal(layoutWriteDecision(null,null,"B"),"write");
 });
