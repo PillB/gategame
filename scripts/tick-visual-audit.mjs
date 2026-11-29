@@ -67,6 +67,7 @@ const clockSource = `(() => {
         remaining: Number(document.querySelector('.objective>strong')?.textContent),
         feed: document.querySelectorAll('.incident-feed ol > li').length,
         finished: Boolean(document.querySelector('section.debrief')),
+        landed: document.querySelectorAll('.flight-timeline .landed').length,
         breathUsed: document.querySelector('.breath-banner') ? Number(document.querySelector('.breath-banner strong')?.textContent.match(/(\\d)\\/1 usado/)?.[1]) : null };
     },
     canvasRect: () => {
@@ -128,7 +129,9 @@ function expectedMetrics(sim, roundId, tickNumber) {
       faultsLeft:sim.faults.filter((f)=>!f.repaired).length}).total,
     active: sim.agents.filter((a)=>!terminal.has(a.stage)).length,
     feed: Math.min(3,sim.events.length),
-    remaining: TARGET - resolved, finished, breathUsed:roundId==="r06"?sim.breathEdits:null };
+    remaining: TARGET - resolved, finished,
+    landed: ({r04:[0,11,22,33],r05:[0,9],r06:[0,7,27,34]}[roundId]??[]).filter(at=>tickNumber>=Math.max(1,at*10)).length,
+    breathUsed:roundId==="r06"?sim.breathEdits:null };
 }
 
 async function audit({ roundId, button, preset, layout:sourceLayout, breathRemoval, expectedScore, expectedElapsed }, url) {

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { ROUNDS, arrivalAt, canRemoveLiveBelt, formatTickClock, getRound, paceClockCaption, scoredElapsed, upcomingWave } from "../lib/rounds.js";
+import { ROUNDS, arrivalAt, canRemoveLiveBelt, formatTickClock, getRound, paceClockCaption, scoredElapsed, upcomingWave, sessionPhase, flightBoardState } from "../lib/rounds.js";
 
 const document = readFileSync(new URL("../docs/DELIGHT_LEDGER.md", import.meta.url), "utf8");
 
@@ -118,4 +118,30 @@ test("visible clock agrees with deterministic tenths at flight and respiro bound
   // A scored clock is a separate view and must use exactly the same formatter.
   const r05Offset = arrivalAt("r05", 27) - arrivalAt("classic", 27);
   assert.match(paceClockCaption("r05", 60 + r05Offset - 1e-12), /puntuable 01:00/);
+});
+
+test("a started turn paused before the first tick is still locked", () => {
+  for (const [running,started,elapsed,finished,expected] of [
+    [false,false,0,false,"editing"], [true,true,0,false,"running"],
+    [false,true,0,false,"paused"], [true,true,0.1,false,"running"],
+    [false,true,0.1,false,"paused"], [false,true,60,true,"finished"],
+    [false,false,0,false,"editing"],
+  ]) assert.equal(sessionPhase({running,started,elapsed,finished}),expected);
+});
+
+test("flight indicators follow actual first passenger and not floating point boundaries", () => {
+  for (const round of ROUNDS.filter(x=>x.waves.length)) {
+    let spawned=0, time=0;
+    assert.equal(flightBoardState(round.id,0,0).landedCount,0);
+    for (let tick=1;tick<=400;tick++) {
+      time+=0.1;
+      while(spawned<round.arrivals.length&&time+1e-9>=round.arrivals[spawned])spawned++;
+      const expected=round.waves.filter(w=>tick>=Math.max(1,Math.ceil(w.at*10))).length;
+      const state=flightBoardState(round.id,time,spawned);
+      assert.equal(state.landedCount,expected,`${round.id} tick ${tick}`);
+      assert.equal(state.last,round.waves[expected-1]??null);
+      assert.equal(state.next,round.waves[expected]??null);
+    }
+  }
+  assert.equal(flightBoardState("classic",0,0).next,null);
 });

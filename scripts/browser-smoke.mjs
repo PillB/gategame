@@ -199,6 +199,12 @@ try{
     "Preflight Undo must not bypass the scored-run layout lock");
   assert.equal(await evaluate("document.querySelector('.route-preview')"),null,
     "Preflight preview must not masquerade as live routing after start");
+  await clickButton("Pausar turno");
+  assert.equal(await evaluate("document.querySelector('.metrics article:first-child strong')?.textContent"),"00:00");
+  assert.match(await evaluate("document.querySelector('.top-actions')?.textContent"),/en pausa/);
+  assert.equal(await evaluate("document.querySelector('.presets button')?.disabled"),true,"Pausing before tick 1 unlocked a started run");
+  assert.equal(await evaluate("document.querySelector('.route-preview')"),null);
+  await clickButton("Reanudar turno");
   await evaluate("window.__gateflowFreezeTimers=false");
   await clickButton("Pausar turno");
   const paused=await evaluate("document.querySelector('.metrics article:first-child strong')?.textContent");
@@ -457,6 +463,12 @@ try{
   await waitFor("localStorage.getItem('gateflow-layout-v2')==='[[],[]]'");
   assert.equal(await evaluate("document.querySelector('.temporary-layout-note')"),null,
     "Saved design should no longer advertise a temporary draft");
+  assert.equal(await evaluate("new URL(location.href).searchParams.has('layout')"),false,
+    "Successful save left stale challenge import URL");
+  await send("Page.reload",{ignoreCache:true});
+  await waitFor("document.querySelector('.route-preview')?.textContent.includes('28/28')");
+  await sleep(150);
+  assert.equal(await evaluate("!!document.querySelector('.challenge-ribbon')"),false,"Saved personal map reopened the old challenge");
   await send("Page.navigate",{url:"http://127.0.0.1:"+serverPort+"/gategame/?layout=G1&beat=1000&round=r04&rules=waves-1"});
   await waitFor("document.querySelector('.challenge-ribbon')?.textContent.includes('igualar')");
   assert.match(await evaluate("document.querySelector('.toolbar')?.textContent||''"),/igualar los 1000 puntos máximos/,
@@ -496,6 +508,18 @@ try{
   await waitFor("document.querySelector('.toolbar .label')?.textContent==="+JSON.stringify(exitLayout));
   assert.equal(await evaluate("!!document.querySelector('.challenge-ribbon')"),false,
     "Reload unexpectedly reopened an exited challenge");
+  // A real same-origin second browsing context changes personal storage.
+  // This event must never mutate the current board or overwrite the other tab.
+  const foreignLayout = JSON.stringify([[{from:"2:3",to:"3:3"}],[]]);
+  await evaluate("(()=>{const frame=document.createElement('iframe');frame.hidden=true;document.body.appendChild(frame);frame.contentWindow.localStorage.setItem('gateflow-layout-v2',"+JSON.stringify(foreignLayout)+");return true})()");
+  await waitFor("!!document.querySelector('.layout-conflict')");
+  assert.equal(await evaluate("document.querySelector('.toolbar .label')?.textContent"),exitLayout);
+  await clickButton("Espacio libre");
+  assert.equal(await evaluate("localStorage.getItem('gateflow-layout-v2')"),foreignLayout,"A stale tab overwrote another browsing context");
+  await clickButton("Cargar plano guardado");
+  await waitFor("!document.querySelector('.layout-conflict')");
+  assert.equal(await evaluate("localStorage.getItem('gateflow-layout-v2')"),foreignLayout);
+  assert.notEqual(await evaluate("document.querySelector('.toolbar .label')?.textContent"),exitLayout);
   assert.equal(errors.length,0,errors.join("\n"));
   console.info("BROWSER_SMOKE_PASS commit="+JSON.parse(await readFile(path.join(root,"version.json"),"utf8")).sourceRevision);
 }finally{

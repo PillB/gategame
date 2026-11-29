@@ -2,8 +2,8 @@
 
 import { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { createLayoutWorkshop, layoutWorkshopReducer, summarizeLayoutAccess } from "@/lib/layout-workshop.js";
-import { challengePrompt, createChallengeUrl, createNativeShareData, describeRoundDelta, nextRoundExperiment, parseChallengeRound, parseChallengeScore } from "@/lib/challenges.js";
-import { arrivalAt, breathEditAvailable, canRemoveLiveBelt, DEFAULT_ROUND, formatTickClock, getRound, paceClockCaption, ROUNDS, scoredElapsed, upcomingWave } from "@/lib/rounds.js";
+import { challengePrompt, createChallengeUrl, createNativeShareData, describeRoundDelta, nextRoundExperiment, parseChallengeRound, parseChallengeScore, layoutWriteDecision, savedRecord, withoutChallengeParameters } from "@/lib/challenges.js";
+import { arrivalAt, breathEditAvailable, canRemoveLiveBelt, DEFAULT_ROUND, formatTickClock, getRound, paceClockCaption, ROUNDS, scoredElapsed, flightBoardState, sessionPhase } from "@/lib/rounds.js";
 import { addConnection, applyBeltFault, chooseLocalQueue, createShareCard, decodeLayout, edgeKey, encodeLayout, fieldOfViewContains, findCorridorRoute, findNextQueuedAgentIndex, findWorkerCrossing, getHighestCorridorRoute, getShiftMedals, isCorridorStepBlocked, queueWalkDuration, queueWalkLane, layoutFingerprint, parseNode, passengerPatience, rankShift, sanitizeLayoutGroups, scoreShiftBreakdown, selectServiceEvent, serviceLaneForCell, serviceTimeWithEvent, shouldAbandon, shuffleWithSeed, simulationInterval, workerShiftPlan } from "@/lib/simulation.js";
 
 const POST_COLS = 15;
@@ -486,6 +486,8 @@ export default function Home() {
   // Challenge imports are temporary drafts: opening a friend's link must
   // never silently overwrite the personal layout saved in this browser.
   const [temporaryChallenge, setTemporaryChallenge] = useState(false);
+  const [layoutConflict, setLayoutConflict] = useState(false);
+  const savedRawRef = useRef<string | null>(null);
   const [sim, setSim] = useState<Sim>(blank);
   const [selected, setSelected] = useState<{ grid: Grid; node: string } | null>(null);
   const [message, setMessage] = useState("Las cintas impiden el paso; los pasajeros caminan por las celdas libres del corredor.");
@@ -503,12 +505,13 @@ export default function Home() {
   useEffect(() => {
     const timer = window.setTimeout(() => {
       const query = new URLSearchParams(window.location.search);
+      savedRawRef.current = safeRead("gateflow-layout-v2");
       const challenge = decodeLayout(query.get("layout") ?? "", POST_COLS, POST_ROWS);
       const challengeRound = parseChallengeRound(query.get("round"), query.get("rules"));
       if (challengeRound !== null) setRoundId(challengeRound);
       let restored: [Edge[], Edge[]] | null = challenge as [Edge[], Edge[]] | null;
       if (!restored) {
-        try { restored = sanitizeLayoutGroups(JSON.parse(safeRead("gateflow-layout-v2") ?? "null"), POST_COLS, POST_ROWS) as [Edge[], Edge[]] | null; } catch { restored = null; }
+        try { restored = sanitizeLayoutGroups(JSON.parse(savedRawRef.current ?? "null"), POST_COLS, POST_ROWS) as [Edge[], Edge[]] | null; } catch { restored = null; }
       }
       if (restored) {
         editLayout({ type: "load", layout: restored });
@@ -523,16 +526,33 @@ export default function Home() {
               : "Reto recibido: modifica las cintas para superar la puntuación original con las mismas llegadas.");
         }
       }
-      const savedBest = Number(safeRead(challengeRound && challengeRound !== DEFAULT_ROUND ? `gateflow-best-${challengeRound}-waves-1` : "gateflow-best-v2") ?? 0);
-      if (Number.isFinite(savedBest)) setBestScore(Math.max(0, Math.min(1000, savedBest)));
+      const savedBest = savedRecord(safeRead(challengeRound && challengeRound !== DEFAULT_ROUND ? `gateflow-best-${challengeRound}-waves-1` : "gateflow-best-v2"));
+      setBestScore(savedBest);
       setStorageReady(true);
     }, 0);
     return () => window.clearTimeout(timer);
   }, []);
   useEffect(() => {
     edgeRef.current = edges;
-    if (storageReady && !temporaryChallenge) safeWrite("gateflow-layout-v2", JSON.stringify(edges));
-  }, [edges, storageReady, temporaryChallenge]);
+    if (!storageReady || temporaryChallenge || layoutConflict) return;
+    const next = JSON.stringify(edges);
+    const observed = safeRead("gateflow-layout-v2");
+    const decision = layoutWriteDecision(savedRawRef.current, observed, next);
+    if (decision === "conflict") {
+      const timer = window.setTimeout(() => setLayoutConflict(true), 0);
+      return () => window.clearTimeout(timer);
+    }
+    if (decision === "synced" || safeWrite("gateflow-layout-v2", next)) savedRawRef.current = next;
+  }, [edges, storageReady, temporaryChallenge, layoutConflict]);
+  useEffect(() => {
+    if (!storageReady || temporaryChallenge) return;
+    function observeForeignLayout(event: StorageEvent) {
+      if (event.key !== null && event.key !== "gateflow-layout-v2") return;
+      if (safeRead("gateflow-layout-v2") !== savedRawRef.current) setLayoutConflict(true);
+    }
+    window.addEventListener("storage", observeForeignLayout);
+    return () => window.removeEventListener("storage", observeForeignLayout);
+  }, [storageReady, temporaryChallenge]);
   useEffect(() => {
     if (!sim.running) return;
     const timer = window.setInterval(() => setSim((state) => tick(state, edgeRef.current, roundId)), simulationInterval(pace, DT));
@@ -561,7 +581,8 @@ export default function Home() {
     if (finished) debriefRef.current?.focus({ preventScroll: true });
   }, [finished]);
   // Even before the first timer fires, do not permit a free midgame preset.
-  const gameLocked = (sim.elapsed > 0 || sim.running) && !finished;
+  const phase = sessionPhase({ running: sim.running, elapsed: sim.elapsed, started: startingLayout !== null, finished });
+  const gameLocked = phase === "running" || phase === "paused";
   const breathOpen = breathEditAvailable(roundId, sim.elapsed, sim.breathEdits, finished);
   const layoutLocked = finished || (gameLocked && !breathOpen);
   const unresolvedFaults = sim.faults.filter((fault) => !fault.repaired);
@@ -590,9 +611,8 @@ export default function Home() {
   const statusRank = finished ? `${rank.grade} · ${rank.title}` : sim.elapsed ? `PROVISIONAL · ${rank.grade}` : "LISTO · SIN CLASIFICAR";
   const flowPoints = scoreLedger.queueSwitchBonus + scoreLedger.repairBonus;
   const round = getRound(roundId);
-  const nextWave = sim.spawned === 0 && sim.elapsed === 0 ? round.waves[0] ?? null : upcomingWave(roundId, sim.elapsed);
-  const lastWave = sim.elapsed > 0 ? [...round.waves].reverse().find((wave) => wave.at <= sim.elapsed) : null;
-  const nextWaveSeconds = nextWave ? Math.max(0, Math.ceil(nextWave.at - sim.elapsed)) : null;
+  const flight = flightBoardState(roundId, sim.elapsed, sim.spawned);
+  const nextWave = flight.next, lastWave = flight.last, nextWaveSeconds = flight.nextSeconds;
   const ledgerItems = [
     ["Personas atendidas", scoreLedger.throughput],
     ["Tiempo de resolución", scoreLedger.pace],
@@ -606,7 +626,11 @@ export default function Home() {
     ["Abandonos", scoreLedger.abandonmentPenalty],
   ] as const;
   const visibleRotations = WORKER_CHANGES.filter((worker) => workerTimes(worker).reopen >= sim.elapsed - 2.5).sort((a, b) => a.startAt - b.startAt).slice(0, 4);
-  useEffect(() => { if (isNewBest) safeWrite(roundId === DEFAULT_ROUND ? "gateflow-best-v2" : `gateflow-best-${roundId}-waves-1`, String(score)); }, [isNewBest, score, roundId]);
+  useEffect(() => {
+    if (!isNewBest) return;
+    const key = roundId === DEFAULT_ROUND ? "gateflow-best-v2" : `gateflow-best-${roundId}-waves-1`;
+    if (score > savedRecord(safeRead(key))) safeWrite(key, String(score));
+  }, [isNewBest, score, roundId]);
 
   function selectNode(grid: Grid, node: string) {
     // Debrief scores refer to a frozen layout. Only the explicit
@@ -673,27 +697,32 @@ export default function Home() {
     setMessage("Cambio rehecho. La vista previa de rutas se actualizó.");
   }
   function clearChallengeUrl() {
-    const url = new URL(window.location.href);
-    for (const key of ["layout", "beat", "round", "rules"]) url.searchParams.delete(key);
-    window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
+    const next = withoutChallengeParameters(window.location.href);
+    if (next !== window.location.href) window.history.replaceState(window.history.state, "", next);
   }
   function saveTemporaryLayout() {
-    if (!temporaryChallenge || gameLocked || finished) return;
-    if (!safeWrite("gateflow-layout-v2", JSON.stringify(edges))) {
-      setMessage("No se pudo guardar este plano: el navegador bloqueó el almacenamiento. El reto sigue siendo temporal.");
+    if ((!temporaryChallenge && !layoutConflict) || gameLocked || finished) return;
+    const next = JSON.stringify(edges);
+    if (!safeWrite("gateflow-layout-v2", next)) {
+      setMessage("No se pudo guardar este plano: el navegador bloqueó el almacenamiento. Tu diseño actual se conserva en esta pestaña.");
       return;
     }
+    savedRawRef.current = next;
     setTemporaryChallenge(false);
-    setMessage("Guardaste este plano de reto como tu diseño local. Los próximos cambios también se guardarán aquí.");
+    setLayoutConflict(false);
+    clearChallengeUrl();
+    setMessage("Guardaste este plano como tu diseño local. Si había un reto, su comparación solo sigue activa hasta salir o recargar.");
   }
   function returnToPersonalLayout() {
-    if (!temporaryChallenge || gameLocked || finished) return;
+    if ((!temporaryChallenge && !layoutConflict) || gameLocked || finished) return;
     let restored: [Edge[], Edge[]] | null = null;
+    savedRawRef.current = safeRead("gateflow-layout-v2");
     try {
-      restored = sanitizeLayoutGroups(JSON.parse(safeRead("gateflow-layout-v2") ?? "null"), POST_COLS, POST_ROWS) as [Edge[], Edge[]] | null;
+      restored = sanitizeLayoutGroups(JSON.parse(savedRawRef.current ?? "null"), POST_COLS, POST_ROWS) as [Edge[], Edge[]] | null;
     } catch { restored = null; }
     editLayout({ type: "load", layout: restored ?? [[...GUIDED[0]], [...GUIDED[1]]] });
     setTemporaryChallenge(false);
+    setLayoutConflict(false);
     setChallengeTarget(null);
     setSelected(null);
     setStartingLayout(null);
@@ -701,11 +730,16 @@ export default function Home() {
     setSim(blank());
     clearChallengeUrl();
     setMessage(restored
-      ? "Regresaste a tu plano guardado. El reto temporal no reemplazó tu diseño."
+      ? "Cargaste el plano guardado sin sobrescribirlo con el diseño de esta pestaña."
       : "No había un plano local válido; se cargó División guiada sin guardar el reto temporal.");
   }
   function commitBest() {
-    if (finished && score > bestScore) { setBestScore(score); safeWrite(roundId === DEFAULT_ROUND ? "gateflow-best-v2" : `gateflow-best-${roundId}-waves-1`, String(score)); }
+    if (!finished) return;
+    const key = roundId === DEFAULT_ROUND ? "gateflow-best-v2" : `gateflow-best-${roundId}-waves-1`;
+    const stored = savedRecord(safeRead(key));
+    const next = Math.max(score, bestScore, stored);
+    setBestScore(next);
+    if (next > stored) safeWrite(key, String(next));
   }
   function captureFinishedRun() {
     commitBest();
@@ -714,9 +748,9 @@ export default function Home() {
   function run() {
     setSelected(null); setCopied(false); setShareFallback(null);
     if (finished) { captureFinishedRun(); breathSpentRef.current = false; setStartingLayout(null); editLayout({ type: "clear" }); setSim(blank()); setMessage("Ajusta una cinta y vuelve a simular la misma hora punta."); return; }
-    if (sim.elapsed === 0) { setStartingLayout([[...edges[0]], [...edges[1]]]); editLayout({ type: "clear" }); }
+    if (phase === "editing") { setStartingLayout([[...edges[0]], [...edges[1]]]); editLayout({ type: "clear" }); }
     setSim((state) => ({ ...state, running: !state.running }));
-    setMessage(sim.running ? (breathOpen ? "Turno en pausa. Puedes retirar una cinta de respiro; los demás cambios de diseño siguen bloqueados." : "Turno en pausa. El diseño sigue bloqueado para que la puntuación sea comparable.") : sim.elapsed ? (breathOpen ? "Turno reanudado. Aún puedes retirar una cinta de respiro cuando quieras." : "Turno reanudado. El diseño sigue bloqueado.") : "Turno iniciado. Los pasajeros pasan por los espacios libres, no por las cintas.");
+    setMessage(sim.running ? (breathOpen ? "Turno en pausa. Puedes retirar una cinta de respiro; los demás cambios de diseño siguen bloqueados." : "Turno en pausa. El diseño sigue bloqueado para que la puntuación sea comparable.") : phase === "paused" ? (breathOpen ? "Turno reanudado. Aún puedes retirar una cinta de respiro cuando quieras." : "Turno reanudado. El diseño sigue bloqueado.") : "Turno iniciado. Los pasajeros pasan por los espacios libres, no por las cintas.");
   }
   function reset() {
     captureFinishedRun(); breathSpentRef.current = false; setStartingLayout(null); editLayout({ type: "clear" }); setSim(blank()); setSelected(null); setCopied(false); setShareFallback(null);
@@ -725,7 +759,7 @@ export default function Home() {
   function preset(mode: "guided" | "serpentine" | "clear") {
     if (gameLocked) return;
     captureFinishedRun(); breathSpentRef.current = false; setStartingLayout(null); setSim(blank()); setChallengeTarget(null);
-    if (temporaryChallenge) clearChallengeUrl();
+    clearChallengeUrl();
     setTemporaryChallenge(false);
     editLayout({ type: "load", layout: mode === "guided" ? [[...GUIDED[0]], [...GUIDED[1]]] : mode === "serpentine" ? [[...SERPENTINE[0]], [...SERPENTINE[1]]] : [[], []] });
     setSelected(null); setCopied(false); setShareFallback(null);
@@ -734,9 +768,9 @@ export default function Home() {
   function selectRound(nextId: string) {
     if (gameLocked || nextId === roundId) return;
     commitBest(); breathSpentRef.current = false; setStartingLayout(null); editLayout({ type: "clear" }); setSim(blank()); setRoundId(nextId); setChallengeTarget(null); setPreviousRun(null);
-    if (temporaryChallenge) clearChallengeUrl();
-    const savedBest = Number(safeRead(nextId === DEFAULT_ROUND ? "gateflow-best-v2" : `gateflow-best-${nextId}-waves-1`) ?? 0);
-    setBestScore(Number.isFinite(savedBest) ? Math.max(0, Math.min(1000, savedBest)) : 0);
+    clearChallengeUrl();
+    const savedBest = savedRecord(safeRead(nextId === DEFAULT_ROUND ? "gateflow-best-v2" : `gateflow-best-${nextId}-waves-1`));
+    setBestScore(savedBest);
     setSelected(null); setCopied(false); setShareFallback(null);
     setMessage(`Misión «${getRound(nextId).title}» lista. Mira el horario y prepara las cintas antes de empezar.`);
   }
@@ -775,7 +809,7 @@ export default function Home() {
   return <main className="app-shell">
     <header className="topbar">
       <div className="brand"><span>GF</span><div><p>SIMULADOR AEROPORTUARIO / {roundId === DEFAULT_ROUND ? "TURNO CLÁSICO" : round.title.toUpperCase()}</p><h1>Gateflow</h1></div></div>
-      <div className="top-actions"><i className={sim.running ? "live" : ""}>{sim.running ? "● Turno en curso" : finished ? "● Turno terminado" : sim.elapsed ? "● Turno en pausa" : "● Modo edición"}</i><button onClick={reset}>Reiniciar turno</button></div>
+      <div className="top-actions"><i className={sim.running ? "live" : ""}>{sim.running ? "● Turno en curso" : finished ? "● Turno terminado" : phase === "paused" ? "● Turno en pausa" : "● Modo edición"}</i><button onClick={reset}>Reiniciar turno</button></div>
     </header>
     <section className="hero">
       <div><p>JUEGO DE DISEÑO DE FILAS</p><h2>Guía a la multitud.<br />Deja libre el paso.</h2></div>
@@ -810,16 +844,21 @@ export default function Home() {
           <small>Solo considera cintas del diseño, no fallas temporales. No predice esperas, relevos, paciencia ni puntuación.</small>
         </section>}
         <div className="scenario-banner"><span>{round.badge}</span><b>{round.title} · {POST_COLS * POST_ROWS} postes por zona</b><small>{round.story} {round.decision}</small><strong className="flow-xp" title="Puntos acreditados: cambios de fila con tope de 45, más 40 por reparación. Las fallas sin reparar restan 35 aparte.">FLUJO +{flowPoints}</strong></div>
-        {round.waves.length > 0 && <div className="flight-board" role="status" aria-live="off"><strong>✈ TABLERO DE LLEGADAS</strong><span>{nextWave ? `${nextWave.label} · ${nextWave.count} viajeros en ${nextWaveSeconds} s` : `Todos los vuelos aterrizaron · ${sim.spawned}/${TARGET} viajeros en sala`}</span><small>{lastWave ? lastWave.surprise : round.payoff}</small><div className="flight-timeline" aria-label="Horarios de vuelos">{round.waves.map((wave) => <span key={wave.at} className={sim.elapsed >= wave.at ? "landed" : "upcoming"}>{timeLabel(wave.at)} · {wave.count}</span>)}</div></div>}
-        {roundId === "r06" && <div className="breath-banner" role="status"><strong>📖 PASAJE DE RESPIRO · {sim.breathEdits}/1 usado</strong><span>{sim.breathEdits ? "El corredor quedó abierto. Ya usaste tu único cambio en marcha." : finished ? "Turno cerrado; guardaste el cambio de respiro." : !breathOpen ? "Disponible desde 00:14: podrás retirar una cinta. No podrás añadir barreras." : "¡Un cambio disponible! Pausa el turno cuando quieras y retira una cinta existente. No caduca."}</span></div>}
+        {round.waves.length > 0 && <div className="flight-board" role="status" aria-live="off"><strong>✈ TABLERO DE LLEGADAS</strong><span>{nextWave ? `${nextWave.label} · ${nextWave.count} viajeros en ${nextWaveSeconds} s` : `Todos los vuelos aterrizaron · ${sim.spawned}/${TARGET} viajeros ingresaron`}</span><small>{lastWave ? lastWave.surprise : round.payoff}</small><div className="flight-timeline" aria-label="Horarios de vuelos">{round.waves.map((wave, index) => <span key={wave.at} className={index < flight.landedCount ? "landed" : "upcoming"}>{timeLabel(wave.at)} · {wave.count}</span>)}</div></div>}
+        {roundId === "r06" && <div className="breath-banner" role="status"><strong>📖 PASAJE DE RESPIRO · {sim.breathEdits}/1 usado</strong><span>{sim.breathEdits ? "El corredor quedó abierto. Ya usaste tu único cambio en marcha." : finished ? "Turno cerrado sin usar el respiro." : !breathOpen ? "Disponible desde 00:14: podrás retirar una cinta. No podrás añadir barreras." : "¡Un cambio disponible! Pausa el turno cuando quieras y retira una cinta existente. No caduca."}</span></div>}
         {challengeNotice && <p className="challenge-ribbon" role="status"><b>RETO ENTRE AMIGOS</b><span>{challengeNotice}</span></p>}
         {temporaryChallenge && <section className="temporary-layout-note" aria-label="Plano temporal de un reto" role="status">
-          <span><strong>RETO TEMPORAL</strong> · Puedes jugar y editar sin perder tu plano guardado.</span>
+          <span><strong>{challengeTarget ? "RETO TEMPORAL" : "PLANO TEMPORAL"}</strong> · Puedes jugar y editar sin perder tu plano guardado. Si recargas sin guardar, perderás los cambios temporales.</span>
           <div><button type="button" disabled={gameLocked || finished} onClick={returnToPersonalLayout}>Volver a mi plano</button>
           <button type="button" disabled={gameLocked || finished} onClick={saveTemporaryLayout}>Guardar este plano</button></div>
         </section>}
+        {layoutConflict && !temporaryChallenge && <section className="temporary-layout-note layout-conflict" aria-label="Conflicto de guardado entre pestañas" role="status">
+          <span><strong>OTRA PESTAÑA CAMBIÓ EL PLANO</strong> · Conservamos tu diseño actual y suspendimos el guardado automático. Elige cuál conservar al volver a editar.</span>
+          <div><button type="button" disabled={gameLocked || finished} onClick={returnToPersonalLayout}>Cargar plano guardado</button>
+          <button type="button" disabled={gameLocked || finished} onClick={saveTemporaryLayout}>Guardar mi plano actual</button></div>
+        </section>}
         <p className="mobile-map-hint">Desliza el plano hacia los lados para ver todos los postes. También puedes usar las flechas y Enter con el teclado.</p>
-        {!finished && <button type="button" className="run mobile-run-early" onClick={run}>{sim.running ? "Ⅱ  Pausar turno" : sim.elapsed ? "▶  Reanudar turno" : "▶  Iniciar turno"}</button>}
+        {!finished && <button type="button" className="run mobile-run-early" onClick={run}>{sim.running ? "Ⅱ  Pausar turno" : phase === "paused" ? "▶  Reanudar turno" : "▶  Iniciar turno"}</button>}
         <div className={`canvas-wrap ${finished ? "complete" : ""}`}>
           <Board edges={displayEdges} agents={sim.agents} selected={selected} locked={layoutLocked} completed={finished} breathMode={breathOpen} elapsed={sim.elapsed} faults={sim.faults} onNode={selectNode} />
           <span className="zone upper">ZONA B · SEGURIDAD</span><span className="zone lower">ZONA A · MIGRACIONES</span>
@@ -838,7 +877,7 @@ export default function Home() {
         </div>
         <div className="board-footer">
           <div className="legend"><i className="travel" /><small>relleno = tránsito</small><i className="immigration" /><small>borde = migraciones</small><i className="security">≋</i><small>marcas = seguridad</small><i className="belt" /><small>cinta = cruce bloqueado</small></div>
-          <button className="run" onClick={run}>{sim.running ? "Ⅱ  Pausar turno" : finished ? "↺  Ajustar diseño" : sim.elapsed ? "▶  Reanudar turno" : "▶  Iniciar turno"}</button>
+          <button className="run" onClick={run}>{sim.running ? "Ⅱ  Pausar turno" : finished ? "↺  Ajustar diseño" : phase === "paused" ? "▶  Reanudar turno" : "▶  Iniciar turno"}</button>
         </div>
       </section>
       <aside>
