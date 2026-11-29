@@ -11,6 +11,8 @@ Canonical instructions for agents, CI changes, round design, and release. Read t
 
 ## Mandatory task and round acceptance
 
+For data compatibility and cross-context changes, also read [`docs/DATA_CONTRACTS.md`](docs/DATA_CONTRACTS.md) and [`docs/CROSS_VIEW_CONSISTENCY.md`](docs/CROSS_VIEW_CONSISTENCY.md).
+
 For **every task and every new/changed round**, create or update a ledger entry with: feature/bug hypothesis; source lines; explicit precondition/event/guard/next-state; a real user journey; observable expected result; at least one negative/counterfactual oracle; measured actual result; affected states and other features; reproducible command and exact SHA; screenshots when UI changes; and unresolved risks. A test that only repeats a source literal or that passes when the behavior is deliberately broken does not close a gate.
 
 Run locally or via the hosted CI on the **exact candidate SHA**:

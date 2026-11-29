@@ -69,3 +69,8 @@ Research: [GameFlow enjoyment model](https://doi.org/10.1145/1077246.1077253), [
 ## Release / rollback decision
 
 Before asking owner to approve final release: independent remote browser GET for `/gategame/` and `/gategame/version.json`, exact matching SHA and HTTP200 assets, mobile + desktop screenshots tied to the deployed SHA, real touch/clipboard/share sheet and completed playtest. If a blocker remains, keep the repo public test branch and the original private Site unchanged. Making repo private is not guaranteed to unpublish previously public Pages or cached clones; disable Pages separately after explicit approval.
+
+
+## 28 Nov candidate compatibility and release hold
+
+Source fix 301ed056e4db055de0aca5fd3002b200afa33099 corrects zero-time pause, flight projection, stale challenge URL after Save, observed cross-context storage conflicts, strict record parsing, and misleading R06 unused-token copy. Review [data contracts](DATA_CONTRACTS.md) and SM-28..SM-33. [Previous green full CI](https://github.com/PillB/gategame/actions/runs/45096884974) is not evidence for the modified head. Re-run exact head. No changes to simulation physics, classic score, G1 format or rules version. Keep draft until independent screenshot review and real device/novice gates; do not deploy private Sites or merge on green CI alone.

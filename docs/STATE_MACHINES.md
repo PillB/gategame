@@ -284,3 +284,48 @@ stateDiagram-v2
 The initial `?layout=G1...` URL is a **temporary puzzle**, not permission to overwrite the user's `gateflow-layout-v2` personal save. The existing hydration effect loaded the challenge and then eagerly wrote `edges` into the same localStorage key once `storageReady` became true. That is silent loss of the previous editor state. `temporaryChallenge` now explicitly gates the save effect. Players can play, edit, pause, reset or share in this temporary session without replacing their personal map; `Guardar este plano` opts into saving, while `Volver a mi plano` reloads the validated personal map, resets temporary game/provenance, and removes challenge-specific query arguments. Switching to a preset deliberately exits the temporary draft and becomes the new saved layout. A malformed or incompatible round/score never makes a score comparable, independently of whether a valid imported map remains temporary.
 
 **Adversarial browser oracle:** seed `localStorage` with one personal belt, visit `?layout=G1&beat=947`, manipulate posts via real mobile D-pad, confirm the original storage string is unchanged; `Volver` must restore fingerprint and clear challenge URL; repeat import with R04 and explicitly `Guardar`, which alone must replace local storage with `[[],[]]`. Compare this to the old behavior: an automatic save after opening the link would fail before any player action. A true multi-tab write-conflict policy is still OPEN and should not be conflated with this temporary-provenance fix.
+
+
+## S8. Cross-context save conflict (28 Nov 2026 candidate)
+
+```mermaid
+stateDiagram-v2
+  [*] --> Synced: hydrate validated map + retain raw storage
+  Synced --> Synced: local edit / unchanged observed raw / write
+  Synced --> Conflict: foreign storage event or observed raw changed
+  Conflict --> Conflict: continue editing or playing / no automatic write
+  Conflict --> Synced: editing only / load saved map and reset history
+  Conflict --> Synced: editing only / explicit save current map succeeds
+  Conflict --> Conflict: explicit save denied
+  Synced --> Temporary: open shared challenge
+  Temporary --> Temporary: edit, run, retry / no autosave
+  Temporary --> Synced: successful explicit save or return to saved map
+```
+
+A conflict is **not** permission to replace geometry during a scored run. The banner's resolution actions are disabled in running, paused and finished states; editing can continue with autosave suspended. Raw compare-before-write catches observed foreign changes even before notification arrives. WHATWG specifies no Web Storage locking, so truly simultaneous reads and writes can still race. Do not describe this as atomic optimistic locking. See [data contracts](DATA_CONTRACTS.md).
+
+## S9. Session-phase and flight-board projections
+
+```mermaid
+stateDiagram-v2
+  [*] --> Editing: no starting snapshot
+  Editing --> Running: Start captures snapshot at t=0
+  Running --> Paused: Pause even at t=0 / keep snapshot
+  Paused --> Running: Resume without replacing snapshot
+  Running --> Finished: 28 spawned and resolved
+  Running --> Editing: Reset clears snapshot
+  Paused --> Editing: Reset clears snapshot
+  Finished --> Editing: Adjust or reset clears snapshot
+```
+
+```mermaid
+flowchart LR
+  S[Sim spawned count] --> W[flightBoardState]
+  R[ROUNDS wave sizes and schedule] --> W
+  E[Sim elapsed] --> W
+  W --> L[Landed timeline: first passenger from each wave spawned]
+  W --> N[Next wave label and ETA]
+  W --> A[Most recent landing announcement]
+```
+
+No independent UI clock or stored phase flag is introduced. The zero-tick pause retains the same lock as any later pause. The timeline consumes the actual spawn counter rather than comparing uncorrected floating-point elapsed to integer wave timestamps. `tick`, worker/service behavior and scores remain unchanged.

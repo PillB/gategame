@@ -104,3 +104,17 @@ The estimate is deliberately not the deterministic score: worker faults, moving 
 After every shared-URL import and **after every edit of that temporary puzzle**, cross-check the source of truth: rendered belts/fingerprint must use the temporary challenge layout while `gateflow-layout-v2` keeps the previously saved personal geometry. The new `RETO TEMPORAL` banner makes that distinction explicit, offering only two affirmative transitions: restore the saved personal layout or intentionally save the temporary geometry as the new personal one. Neither button works in a locked/finished turn, so a scored result cannot be silently reassigned to an unrelated layout. The browser test seeds a personal `2:3→3:3` belt, opens a clean `G1` challenge, verifies it survives mobile edits, restores it, then explicitly saves a new challenge layout; all assertions are against actual storage and visible fingerprints.
 
 This is distinct from the multi-tab last-writer-wins problem: external edits from a second independent tab still require a designed conflict policy.
+
+
+## 28 Nov cross-context and boundary extension
+
+| Journey | Cross-check after action | Negative control |
+| --- | --- | --- |
+| Start and pause at zero | header paused, both Resume controls, presets disabled, route preview absent, 00:00, fingerprint unchanged | freeze timer; old elapsed-only guard unlocked editing |
+| Resume and reset | same snapshot on Resume; Reset returns editing/preview and clears token/history | attempt preset while paused at 0 |
+| Flight boundaries | next-flight label, previous surprise, timeline, spawned counter and incident feed share engine facts | independent integer schedule at every 0.1 s; initial wave not landed before tick 1 |
+| Save challenge | local saved geometry, active canvas and fingerprint agree; obsolete URL removed | reload, no old challenge ribbon; denied write leaves temporary |
+| Foreign edit | saved layout differs, current canvas remains, notice visible, no autosave | real same-origin iframe writes sentinel; choose different preset, verify sentinel remains; Load restores it |
+| Record | valid per-mission best is bounded; sequential save does not lower newer stored best | decimals, exponent, out-of-range and noncanonical strings rejected |
+
+This is single-page gameplay; no daily/weekly/monthly setup or menu pages exist. Existing navigation among missions, speed, presets, editor, live metrics, timeline, result and share replaces that generic request. Cross-context synchronization is **conflict-aware**, not automatic live map mirroring: the latter would invalidate an active deterministic score.

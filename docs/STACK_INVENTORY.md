@@ -52,3 +52,10 @@ flowchart TD
 3. Review artifact screenshots against calculations, complete real-device and novice human gates, and secure independent review.
 4. Only then mark the PR ready, merge intentionally, wait for `main` checks and Pages publisher, and independently verify live `version.json`, JS/CSS/fonts and all user flows.
 5. If the exact live revision or behavior disagrees, **stop** and revert through a reviewed commit; keep the private Site untouched.
+
+
+## 28 Nov source update
+
+New pure contracts live in existing `lib/rounds.js` (session/flight projections) and `lib/challenges.js` (strict records, URL stripping, raw save-conflict decision). `lib/layout-workshop.js` holds history/route preview. See [data lineage and type contracts](DATA_CONTRACTS.md). Same legacy localStorage keys; same Pages/Worker build; no database migration. Origin-local conflict notification + compare-before-write added; simultaneous read/write race remains (no atomic locking guarantee). For that requirement, evaluate IndexedDB transactions or Web Locks across every writer before adding server infrastructure.
+
+Previous CI run 45096884974 succeeded 23 Nov; source candidate 301ed056e4db055de0aca5fd3002b200afa33099 has its own CI. Remote Pages/manifest access attempted again 28 Nov: web retrieval unavailable. Private Site control plane, external Claude session logs and real-device/pilot results not available; no redeployment or merge inferred.

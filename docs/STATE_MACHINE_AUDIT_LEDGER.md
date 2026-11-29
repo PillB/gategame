@@ -94,3 +94,23 @@ Impacts: `Home` hydration, localStorage save effect, preset transition, score-fi
 
 
 **SM-27 P1 — challenge URL provenance:** Choosing a preset or switching missions previously cleared `challengeTarget` but left `?layout=...&beat=...&round=...&rules=...` in the browser URL. Refresh could recreate the stale challenge and overwrite the intended editor navigation. `clearChallengeUrl` now deletes only challenge-specific parameters on explicit exit, preserving unrelated parameters; the regression selects a new preset from an imported challenge, asserts the temporary banner, challenge ribbon and URL flags all disappear, then reloads and verifies the chosen design remains. Fresh exact-SHA CI required. No server state is involved.
+
+
+## 28 Nov 2026 — dependency/state consistency repair
+
+| ID | Priority | Root cause | Intervention and falsifier |
+| --- | --- | --- | --- |
+| SM-28 | P1 | elapsed=0 and running=false conflated fresh edit with pause before tick 1 | derive phase from start snapshot; frozen-timer browser Start→Pause→Resume; retain locked presets/undo and same map, then reset |
+| SM-29 | P1 | flight clock used raw elapsed while engine used arrival epsilon; first wave appeared landed at preflight | derive flight status from actual spawned cumulative counts; independent literal tick schedule oracle for all 3 missions; preflight 0 landed |
+| SM-30 | P1 | successful challenge Save set temporary=false but stale URL still reimported original geometry; subsequent preset guard depended on temporary flag | strip only challenge query params on Save/preset/mission/restore; reload falsifier and URL unit oracle; keep in-session comparison until leaving/reloading |
+| SM-31 | P1 | last-writer-wins personal layout saves across same-origin contexts; no event/compare guard | observe foreign changes, pause automatic writes, explicit choose saved/current, preserve active layout and block conflict resolution during scored run; real iframe write in browser test. Residual simultaneous write race OPEN, no atomic CAS claim |
+| SM-32 | P2 | Number coercion + clamp allowed corrupt stored best scores (e.g. 1001→1000, 1.5→1.5) | reuse strict bounded score parser; max with latest persisted record before sequential writes; no change to scoring formula or key |
+| SM-33 | P2 | completed R06 without token spend incorrectly claimed change saved; all arrivals label suggested already-served passengers remained in room | corrected Spanish completion and arrivals copy; preserve exact counts |
+
+Four adversarial passes performed at source and test-design level:
+- **State/math:** walked `blank → tick → move/allocate → score`, geometry reducer and flight count boundaries; independent tests exercise phase truth table and all 400 ticks per mission; engine code untouched.
+- **Integration/negative:** inspected hydration, raw save, challenge import/exit, live geometry, record parsing, conflict detection; tests target denied write, stale URL, foreign write, zero-time pause, identical write. Existing live edit/fault/score tests retained. Truly concurrent multi-process writes and race with a native share completion remain open.
+- **UX:** benchmarked pause/undo and recovery; banner reuses responsive note styles; all existing 57-configuration browser checks retained. No new human or native iOS result. Hosted Chrome and per-tick state audit required.
+- **Release:** previous exact candidate [45096884974](https://github.com/PillB/gategame/actions/runs/45096884974) fully green. New source commit 301ed056e4db055de0aca5fd3002b200afa33099; [46210521641](https://github.com/PillB/gategame/actions/runs/46210521641) had lint/typecheck/engine/Worker/Pages build green at snapshot; browser and per-tick outcome not yet established. Documentation commit triggers new exact-head CI. Draft #17 must retain independent review and real-device/pilot gates.
+
+See [DATA_CONTRACTS.md](DATA_CONTRACTS.md) for producer/consumer graph, formats, compatibility, research and unresolved risks. No score baseline or URL rules version changed.
